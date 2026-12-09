@@ -18,7 +18,9 @@ public static class CalendarValidator
     public const int MaxYearsAhead = 3;
 
     /// <param name="earliest">Najwcześniejsza dopuszczalna data – pierwszy dzień raportu (daty sprzed niego nie są „na przyszłość”).</param>
-    public static CalendarValidation Validate(IEnumerable<CalendarDto>? calendar, IReadOnlyList<ReportInputItem> inputs, DateOnly earliest)
+    /// <param name="ignored">Wpisy uznane w raporcie za nieistotne dla przychodni – ich daty też jej nie dotyczą.</param>
+    public static CalendarValidation Validate(IEnumerable<CalendarDto>? calendar, IReadOnlyList<ReportInputItem> inputs, DateOnly earliest,
+        IReadOnlyCollection<string>? ignored = null)
     {
         var events = new List<NewCalendarEvent>();
         var notes = new List<string>();
@@ -45,6 +47,11 @@ public static class CalendarValidator
             if (dto.ItemId is null || !byId.TryGetValue(dto.ItemId, out var item))
             {
                 notes.Add($"Kalendarz: pominięto „{Short(title)}” – nieznany wpis {dto.ItemId}.");
+                continue;
+            }
+            if (ignored is not null && ignored.Contains(item.Id))
+            {
+                notes.Add($"Kalendarz: pominięto „{Short(title)}” – wpis uznany w raporcie za nieistotny dla przychodni.");
                 continue;
             }
             var quote = (dto.Quote ?? "").Trim();

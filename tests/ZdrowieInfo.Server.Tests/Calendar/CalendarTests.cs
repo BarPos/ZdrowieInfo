@@ -122,9 +122,13 @@ public class CalendarTests(PostgresFixture postgres)
         await using var _ = app;
         // Data z wcześniejszego raportu (18.11) wypada w dniu czytania późniejszego raportu (19.11 → czytany 20.11).
         await app.AddItemAsync("nfz-walidacje", "Przerwa w systemie", "https://www.nfz.gov.pl/przerwa,1.html", "Przerwa techniczna w systemie SZOI nastąpi 20.11.2026 w godzinach nocnych.", Day);
-        generator.Replies.Enqueue(r => ScriptedGenerator.Result(Document(r.Items[0].Id,
-            Event(r.Items[0].Id, "2026-11-20", "Przerwa w SZOI", "Przerwa techniczna w systemie SZOI nastąpi 20.11.2026 w godzinach nocnych.")) with
-            { Findings = [], Ignored = [new IgnoredDto { ItemId = r.Items[0].Id, Reason = "test" }] }));
+        generator.Replies.Enqueue(r => ScriptedGenerator.Result(new ReportDocument
+        {
+            Title = "Raport 18.11", Summary = "Przerwa w SZOI.",
+            Findings = [new FindingDto { Importance = "wysoka", Category = "awaria", Headline = "Przerwa w SZOI", Body = "W nocy.",
+                Citations = [new CitationDto { ItemId = r.Items[0].Id, Quote = "Przerwa techniczna w systemie SZOI nastąpi 20.11.2026 w godzinach nocnych." }] }],
+            Calendar = [Event(r.Items[0].Id, "2026-11-20", "Przerwa w SZOI", "Przerwa techniczna w systemie SZOI nastąpi 20.11.2026 w godzinach nocnych.")],
+        }));
         var service = app.Services.GetRequiredService<DailyReportService>();
         await service.GenerateAsync(Day);
         await app.AddItemAsync("ezdrowie-podmioty", "Inny komunikat", "https://ezdrowie.gov.pl/inny", "Bez dat.", Day.AddDays(1));
@@ -203,6 +207,45 @@ public class CalendarTests(PostgresFixture postgres)
 
         // Panel kalendarza tylko dla administratora.
         Assert.Contains("/Account/AccessDenied", (await reader.GetAsync("/panel/kalendarz")).RedirectPath());
+    }
+
+    [Fact]
+    public async Task Dates_follow_the_clinic_profile_like_the_report_ignored_entries_give_no_dates()
+    {
+        var (app, generator, extractor) = await StartAsync(postgres);
+        await using var _ = app;
+        await app.Services.GetRequiredService<ReportSettings>().SetProfileAsync(new ClinicProfile { Services = ["POZ"], Systems = "mMedica 10.2\nFortiGate 60F" });
+        await app.AddItemAsync("nfz-walidacje", "Nowy format XML CZPR", "https://www.nfz.gov.pl/xml,1.html", XmlText, Day);
+        await app.AddItemAsync("mz-komunikaty", "Apteki – nowy termin", "https://www.gov.pl/web/zdrowie/apteki", "Apteki muszą wdrożyć zmianę do 15.01.2027.", Day);
+        generator.Replies.Enqueue(r =>
+        {
+            var xml = r.Items.Single(i => i.Title.Contains("XML"));
+            var pharmacy = r.Items.Single(i => i.Title.Contains("Apteki"));
+            return ScriptedGenerator.Result(Document(xml.Id,
+                    Event(xml.Id, "2027-01-01", "Nowy format XML CZPR obowiązkowy", "Nowy format komunikatu XML CZPR obowiązuje od 1 stycznia 2027 r."),
+                    Event(pharmacy.Id, "2027-01-15", "Termin dla aptek", "Apteki muszą wdrożyć zmianę do 15.01.2027.")) with
+                { Ignored = [new IgnoredDto { ItemId = pharmacy.Id, Reason = "dotyczy aptek" }] });
+        });
+        var service = app.Services.GetRequiredService<DailyReportService>();
+        var result = await service.GenerateAsync(Day);
+
+        // Raport: data z wpisu pominiętego jako nieistotny odpada (z uwagą), raport bez poprawki.
+        Assert.Single(generator.Requests);
+        Assert.Contains("<profil_przychodni>", ReportComposer.BuildUserMessage(generator.Requests[0]));
+        Assert.Equal(new DateOnly(2027, 1, 1), Assert.Single(await EventsAsync(app)).Date);
+        await using (var db = await app.DbAsync())
+            Assert.Contains((await db.Reports.AsNoTracking().SingleAsync(r => r.Id == result.ReportId)).ValidationIssues, i => i.Contains("nieistotny dla przychodni"));
+
+        // Ponowna analiza: tylko wpisy istotne dla przychodni, z jej profilem.
+        CalendarRequest? seen = null;
+        extractor.Reply = r => { seen = r; return new CalendarExtraction([], null); };
+        await service.ExtractCalendarAsync(ReportKey.Daily(Day));
+        Assert.Equal(["Nowy format XML CZPR"], seen!.Items.Select(i => i.Title));
+        Assert.Contains("mMedica", seen.Profile.Systems);
+        var message = ClaudeCalendarExtractor.BuildUserMessage(seen);
+        Assert.Contains("<profil_przychodni>", message);
+        Assert.Contains("FortiGate 60F", message);
+        Assert.DoesNotContain("Apteki", message);
     }
 
     [Fact]

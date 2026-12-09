@@ -520,7 +520,7 @@ public sealed partial class DailyReportService(
     /// <param name="earliest">Pierwszy dzień raportu – najwcześniejsza data do kalendarza.</param>
     public static Report ToReport(ReportDocument document, ReportValidation validation, IReadOnlyList<ReportInputItem> inputs, DateOnly earliest)
     {
-        var calendar = Calendar.CalendarValidator.Validate(document.Calendar, inputs, earliest);
+        var calendar = Calendar.CalendarValidator.Validate(document.Calendar, inputs, earliest, document.Ignored.Select(g => g.ItemId).ToHashSet());
         var report = new Report
         {
             NewCalendar = [.. calendar.Events],
@@ -583,14 +583,19 @@ public sealed partial class DailyReportService(
                                  join s in db.Sources on i.SourceId equals s.Id
                                  where ids.Contains(i.Id)
                                  select new PendingItem(i, i.Origin != null ? i.Origin + " (wpis własny)" : s.Name)).ToListAsync(ct);
-            var inputs = ReportComposer.BuildInputs(pending);
+            // Wpisy uznane w raporcie za nieistotne dla przychodni nie idą do analizy dat (jak w raporcie decyduje profil).
+            var ignored = report.Body.Ignored.Select(g => g.ItemId).ToHashSet();
+            var inputs = ReportComposer.BuildInputs(pending).Where(i => !ignored.Contains(i.Id)).ToList();
+            if (inputs.Count == 0)
+                return new CalendarRunResult(false, 0, "Wszystkie wpisy raportu zostały w nim uznane za nieistotne dla przychodni – brak dat do analizy.", []);
             if (inputs.All(i => i.Content is null))
                 return new CalendarRunResult(false, 0, "Treść wpisów tego raportu nie jest już dostępna (wpisy starsze niż 12 miesięcy).", []);
 
+            var profile = await settings.GetProfileAsync(ct);
             Calendar.CalendarExtraction extraction;
             try
             {
-                extraction = await calendarExtractor.ExtractAsync(new Calendar.CalendarRequest(key.Start, inputs), ct);
+                extraction = await calendarExtractor.ExtractAsync(new Calendar.CalendarRequest(key.Start, inputs, profile), ct);
             }
             catch (ReportGenerationException e)
             {

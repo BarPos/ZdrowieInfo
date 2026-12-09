@@ -11,7 +11,8 @@ using ZdrowieInfo.Server.Reports;
 namespace ZdrowieInfo.Server.Calendar;
 
 /// <param name="Date">Pierwszy dzień raportu (daty wcześniejsze nie trafiają do kalendarza).</param>
-public sealed record CalendarRequest(DateOnly Date, IReadOnlyList<ReportInputItem> Items);
+/// <param name="Profile">Profil przychodni – jak w raporcie: decyduje, które daty jej dotyczą.</param>
+public sealed record CalendarRequest(DateOnly Date, IReadOnlyList<ReportInputItem> Items, ClinicProfile Profile);
 
 public sealed record CalendarExtraction(IReadOnlyList<CalendarDto> Calendar, AiUsage? Usage);
 
@@ -37,8 +38,11 @@ public sealed class ClaudeCalendarExtractor(ReportSettings settings, ILogger<Cla
         Przeglądasz komunikaty publiczne NFZ, Centrum e-Zdrowia, Ministerstwa Zdrowia i CSIRT (już opisane w raporcie
         dla przychodni) i wypisujesz z nich daty do kalendarza przychodni.
 
-        Daty istotne dla przychodni, które wpisy podają wprost: wejście zmiany w życie, termin obowiązku albo sprawozdania,
-        planowana przerwa w systemie, koniec wsparcia, start nowej wersji. Dla każdej: „date” (rrrr-mm-dd), „title” – co się
+        Daty istotne dla tej przychodni, które wpisy podają wprost: wejście zmiany w życie, termin obowiązku albo sprawozdania,
+        planowana przerwa w systemie, koniec wsparcia, start nowej wersji. Decyduje profil przychodni z wejścia, tak jak przy
+        ocenie ważności w raporcie: daty dotyczące jej zakresów świadczeń, systemów z listy używanych (przy pustej liście –
+        usług P1, NFZ i CeZ, z których korzysta każda przychodnia) i obowiązków podmiotu kluczowego w KSC (gdy nim jest).
+        Pomiń daty dla aptek, szpitali, innych zakresów świadczeń i systemów, których przychodnia nie używa. Dla każdej: „date” (rrrr-mm-dd), „title” – co się
         dzieje (krótko, np. „Nowy format komunikatu XML CZPR obowiązkowy”), „item_id” wpisu i „quote” – dosłowny fragment tego
         wpisu z datą (1 zdanie, bez zmian w słowach i liczbach; jest sprawdzany z treścią wpisu).
         Datę bez roku albo względną („od 1 stycznia”, „od przyszłego poniedziałku”) ustal względem daty publikacji wpisu
@@ -118,6 +122,7 @@ public sealed class ClaudeCalendarExtractor(ReportSettings settings, ILogger<Cla
         var e = HtmlEncoder.Default;
         var sb = new StringBuilder();
         sb.Append("Dzień raportu: ").Append(request.Date.ToString("dd.MM.yyyy (dddd)", pl)).Append("\n\n");
+        ReportComposer.AppendProfile(sb, request.Profile);
         sb.Append("<wpisy liczba=\"").Append(request.Items.Count).Append("\">\n");
         foreach (var item in request.Items)
         {

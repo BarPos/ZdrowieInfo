@@ -125,6 +125,34 @@ else
             </section>
         }
 
+        @if (view.HasCalendar)
+        {
+            <section>
+                <h2><span class="doc-num">@(++section).</span> Kalendarz</h2>
+                @if (view.CalendarUpcoming.Count > 0)
+                {
+                    <p class="doc-muted">Terminy na dzień czytania (@view.ReadingDay.ToString("d.MM", Pl)) i kolejne @ReportView.CalendarDays dni:</p>
+                    <ul class="doc-list doc-calendar">
+                        @foreach (var e in view.CalendarUpcoming)
+                        {
+                            <li><strong>@CalendarDay(e.Date, view.ReadingDay)</strong> – @e.Title <span class="doc-muted">(@e.Source)</span></li>
+                        }
+                    </ul>
+                }
+                @if (view.CalendarAdded.Count > 0)
+                {
+                    <p class="doc-muted">Daty dodane do kalendarza z tego raportu:</p>
+                    <ul class="doc-list doc-calendar">
+                        @foreach (var e in view.CalendarAdded)
+                        {
+                            <li><strong>@e.Date.ToString("ddd d.MM.yyyy", Pl)</strong> – @e.Title</li>
+                        }
+                    </ul>
+                }
+                <p class="doc-muted"><a href="@($"kalendarz?miesiac={view.ReadingDay:yyyy-MM}")">Otwórz kalendarz</a></p>
+            </section>
+        }
+
         @if (r.Status == ReportStatus.AiError && view.Entries.Count > 0)
         {
             <section>
@@ -250,6 +278,12 @@ else
 }
 
 @code {
+    private static readonly System.Globalization.CultureInfo Pl = System.Globalization.CultureInfo.GetCultureInfo("pl-PL");
+
+    /// <summary>„dziś”, „jutro” albo dzień tygodnia z datą – względem dnia czytania raportu.</summary>
+    private static string CalendarDay(DateOnly date, DateOnly reading) =>
+        date == reading ? $"dziś, {date.ToString("d.MM", Pl)}" : date == reading.AddDays(1) ? $"jutro, {date.ToString("d.MM", Pl)}" : date.ToString("ddd d.MM", Pl);
+
     /// <summary>Tekst notatek z adresami jako linkami (notatki to zwykły tekst modelu).</summary>
     private static RenderFragment RichLine(string text) => builder =>
     {

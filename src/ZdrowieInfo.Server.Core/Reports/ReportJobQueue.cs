@@ -6,10 +6,19 @@ namespace ZdrowieInfo.Server.Reports;
 
 public enum ReportJobState { Queued, Running, Done, Failed }
 
+public enum ReportJobKind
+{
+    /// <summary>Przygotowanie raportu.</summary>
+    Generate,
+    /// <summary>Ponowna analiza gotowego raportu: daty do kalendarza.</summary>
+    Calendar,
+}
+
 /// <summary>Zlecenie przygotowania raportu z panelu (stan widoczny na stronie Panel → Raporty, tylko w pamięci).</summary>
-public sealed class ReportJob(DateOnly from, DateOnly to, bool replace, string requestedBy, DateTimeOffset queuedAt)
+public sealed class ReportJob(DateOnly from, DateOnly to, bool replace, string requestedBy, DateTimeOffset queuedAt, ReportJobKind kind = ReportJobKind.Generate)
 {
     public Guid Id { get; } = Guid.NewGuid();
+    public ReportJobKind Kind { get; } = kind;
     public DateOnly From { get; } = from;
     public DateOnly To { get; } = to;
     public bool Replace { get; } = replace;
@@ -49,9 +58,15 @@ public sealed class ReportJobQueue(DailyReportService reports, TimeProvider time
         get { lock (_gate) return _history.Any(j => j.State is ReportJobState.Queued or ReportJobState.Running); }
     }
 
-    public ReportJob Enqueue(DateOnly from, DateOnly to, bool replace, string requestedBy)
+    public ReportJob Enqueue(DateOnly from, DateOnly to, bool replace, string requestedBy) =>
+        Add(new ReportJob(from, to, replace, requestedBy, time.GetUtcNow()));
+
+    /// <summary>Ponowna analiza gotowego raportu – daty do kalendarza (w tej samej kolejce, po jednym zleceniu naraz).</summary>
+    public ReportJob EnqueueCalendar(ReportKey key, string requestedBy) =>
+        Add(new ReportJob(key.Start, key.End, false, requestedBy, time.GetUtcNow(), ReportJobKind.Calendar));
+
+    private ReportJob Add(ReportJob job)
     {
-        var job = new ReportJob(from, to, replace, requestedBy, time.GetUtcNow());
         lock (_gate)
         {
             _history.AddFirst(job);
@@ -70,6 +85,16 @@ public sealed class ReportJobQueue(DailyReportService reports, TimeProvider time
             Changed?.Invoke();
             try
             {
+                if (job.Kind == ReportJobKind.Calendar)
+                {
+                    var calendar = await reports.ExtractCalendarAsync(job.Key, stoppingToken);
+                    job.State = calendar.Ok ? ReportJobState.Done : ReportJobState.Failed;
+                    job.Message = calendar.Message + (calendar.Notes.Count > 0 ? $" Pominięte: {calendar.Notes.Count}." : "");
+                    job.Result = job.Key;
+                    job.FinishedAt = time.GetUtcNow();
+                    Changed?.Invoke();
+                    continue;
+                }
                 var result = await reports.GenerateForAsync(job.From, job.To, job.Replace, stoppingToken);
                 (job.State, job.Message) = result.Outcome switch
                 {

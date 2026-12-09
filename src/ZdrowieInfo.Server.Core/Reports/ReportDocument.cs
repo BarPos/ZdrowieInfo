@@ -12,6 +12,22 @@ public sealed record ReportDocument
     public string Summary { get; init; } = "";
     public List<FindingDto> Findings { get; init; } = [];
     public List<IgnoredDto> Ignored { get; init; } = [];
+
+    /// <summary>Istotne daty z wpisów do kalendarza (np. zmiana od 1 stycznia). Brak pola w starszych raportach – pusta lista.</summary>
+    public List<CalendarDto> Calendar { get; init; } = [];
+}
+
+public sealed record CalendarDto
+{
+    /// <summary>rrrr-mm-dd</summary>
+    public string Date { get; init; } = "";
+    public string Title { get; init; } = "";
+
+    [JsonPropertyName("item_id")]
+    public string? ItemId { get; init; }
+
+    /// <summary>Dosłowny fragment wpisu, z którego wynika data.</summary>
+    public string Quote { get; init; } = "";
 }
 
 public sealed record FindingDto

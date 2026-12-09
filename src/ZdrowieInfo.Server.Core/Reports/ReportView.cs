@@ -23,6 +23,20 @@ public sealed record ReportView(
     ReportKey? Previous,
     ReportKey? Next)
 {
+    /// <summary>Dzień czytania raportu (rano po ostatnim dniu raportu) – od niego „W kalendarzu”.</summary>
+    public DateOnly ReadingDay => Report.Date.AddDays(1);
+
+    /// <summary>Ile dni od dnia czytania pokazuje sekcja „W kalendarzu”.</summary>
+    public const int CalendarDays = 7;
+
+    /// <summary>Daty z kalendarza na dzień czytania i kolejne dni (także dodane dawno, przy innych raportach).</summary>
+    public IReadOnlyList<Calendar.CalendarStore.Entry> CalendarUpcoming { get; init; } = [];
+
+    /// <summary>Daty dodane do kalendarza przy tym raporcie.</summary>
+    public IReadOnlyList<Calendar.CalendarStore.Entry> CalendarAdded { get; init; } = [];
+
+    public bool HasCalendar => CalendarUpcoming.Count > 0 || CalendarAdded.Count > 0;
+
     public sealed record FindingGroup(Importance Importance, string Heading, IReadOnlyList<FindingEntry> Findings);
 
     public sealed record FindingEntry(string Number, ReportFinding Finding, string Category, IReadOnlyList<CitationEntry> Citations)
@@ -95,9 +109,14 @@ public sealed record ReportView(
             .OrderByDescending(r => r.Date).ThenByDescending(r => r.PeriodStart).Select(r => new { r.Kind, r.PeriodStart, r.Date }).FirstOrDefaultAsync(ct);
         var next = await same.Where(r => r.Date > key.End || (r.Date == key.End && r.PeriodStart > key.Start))
             .OrderBy(r => r.Date).ThenBy(r => r.PeriodStart).Select(r => new { r.Kind, r.PeriodStart, r.Date }).FirstOrDefaultAsync(ct);
+        var reading = report.Date.AddDays(1);
         return Build(report, entries,
             previous is null ? null : new ReportKey(previous.Kind, previous.PeriodStart, previous.Date),
-            next is null ? null : new ReportKey(next.Kind, next.PeriodStart, next.Date));
+            next is null ? null : new ReportKey(next.Kind, next.PeriodStart, next.Date)) with
+        {
+            CalendarUpcoming = await Calendar.CalendarStore.BetweenAsync(db, reading, reading.AddDays(CalendarDays), ct),
+            CalendarAdded = await Calendar.CalendarStore.FromReportAsync(db, report.Id, ct),
+        };
     }
 
     public static ReportView Build(Report report, IReadOnlyList<Entry> entries, ReportKey? previous = null, ReportKey? next = null)

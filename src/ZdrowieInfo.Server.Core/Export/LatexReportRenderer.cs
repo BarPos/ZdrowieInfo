@@ -94,6 +94,12 @@ public sealed class LatexReportRenderer(IOptions<ExportOptions> options, TimePro
                 ["sources"] = research.Sources.Select(s => new ScriptObject { ["title"] = s.Title, ["url"] = s.Url }).ToList(),
             }
             : null;
+        var reading = view.ReadingDay;
+        string Day(DateOnly d) => d == reading ? $"dziś, {d.ToString("d.MM", pl)}" : d == reading.AddDays(1) ? $"jutro, {d.ToString("d.MM", pl)}" : d.ToString("ddd d.MM", pl);
+        model["calendar_reading"] = reading.ToString("d.MM", pl);
+        model["calendar_days"] = ReportView.CalendarDays;
+        model["calendar_upcoming"] = view.CalendarUpcoming.Select(e => new ScriptObject { ["day"] = Day(e.Date), ["title"] = e.Title, ["source"] = e.Source }).ToList();
+        model["calendar_added"] = view.CalendarAdded.Select(e => new ScriptObject { ["day"] = e.Date.ToString("ddd d.MM.yyyy", pl), ["title"] = e.Title }).ToList();
         model["entries"] = view.Entries.Select(e => new ScriptObject
         {
             ["title"] = e.Title, ["url"] = e.Url, ["source"] = e.Source, ["date"] = e.PublishedOn?.ToString("dd.MM.yyyy"),

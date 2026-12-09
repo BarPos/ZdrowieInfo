@@ -76,6 +76,12 @@ public sealed class Report
 
     /// <summary>Szczegóły podatności sprawdzone w internecie przed analizą (null – nie sprawdzano).</summary>
     public VulnerabilityResearch? Research { get; set; }
+
+    /// <summary>Daty do kalendarza z tej analizy – zapisywane razem z raportem (nie kolumna raportu).</summary>
+    public List<Calendar.NewCalendarEvent> NewCalendar { get; set; } = [];
+
+    /// <summary>Uwagi o pominiętych datach – dopisywane do uwag raportu (nie kolumna).</summary>
+    public List<string> CalendarNotes { get; set; } = [];
     public int GenerationAttempts { get; set; }
     public string? Error { get; set; }
     public List<string> ValidationIssues { get; set; } = [];

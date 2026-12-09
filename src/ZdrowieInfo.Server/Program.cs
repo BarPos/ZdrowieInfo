@@ -110,6 +110,7 @@ app.MapZdrowieInfoWeb();
 app.MapReportsApi();
 app.MapReportFiles();
 app.MapReportActions();
+ZdrowieInfo.Server.Calendar.CalendarEndpoints.MapCalendarActions(app);
 app.MapPushEndpoints();
 app.MapZdrowieInfoMcp();
 

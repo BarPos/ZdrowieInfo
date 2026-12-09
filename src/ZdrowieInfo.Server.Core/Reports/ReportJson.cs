@@ -59,14 +59,34 @@ public static class ReportJson
         {
             ["type"] = JsonSerializer.SerializeToElement("object"),
             ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
-            ["required"] = JsonSerializer.SerializeToElement(new[] { "title", "summary", "findings", "ignored" }),
+            ["required"] = JsonSerializer.SerializeToElement(new[] { "title", "summary", "findings", "ignored", "calendar" }),
             ["properties"] = JsonSerializer.SerializeToElement(new
             {
                 title = new { type = "string" },
                 summary = new { type = "string" },
                 findings = new { type = "array", items = finding },
                 ignored = new { type = "array", items = ignored },
+                calendar = CalendarArray(),
             }),
         };
     }
+
+    /// <summary>Lista dat do kalendarza – ta sama w raporcie i w ponownej analizie gotowego raportu.</summary>
+    public static object CalendarArray() => new
+    {
+        type = "array",
+        items = new
+        {
+            type = "object",
+            additionalProperties = false,
+            required = new[] { "date", "title", "item_id", "quote" },
+            properties = new
+            {
+                date = new { type = "string", description = "Data w formacie rrrr-mm-dd." },
+                title = new { type = "string", description = "Co się dzieje tego dnia – krótko (do 120 znaków)." },
+                item_id = new { type = "string", description = "Identyfikator wpisu z wejścia, z którego wynika data." },
+                quote = new { type = "string", description = "Dosłowny fragment tego wpisu z datą (1 zdanie)." },
+            },
+        },
+    };
 }

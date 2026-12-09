@@ -30,6 +30,7 @@ public sealed class ZdrowieInfoDbContext(DbContextOptions<ZdrowieInfoDbContext> 
     public DbSet<Updates.ServerUpdateRun> UpdateRuns => Set<Updates.ServerUpdateRun>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
     public DbSet<PushSubscriptionRecord> PushSubscriptions => Set<PushSubscriptionRecord>();
+    public DbSet<Calendar.CalendarEvent> CalendarEvents => Set<Calendar.CalendarEvent>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -146,6 +147,8 @@ public sealed class ZdrowieInfoDbContext(DbContextOptions<ZdrowieInfoDbContext> 
             e.Property(x => x.SourcesState).HasColumnType("jsonb").HasConversion(Json<List<SourceStateEntry>>(), JsonComparer<List<SourceStateEntry>>());
             e.Property(x => x.AiUsage).HasColumnType("jsonb").HasConversion(Json<AiUsage?>(), JsonComparer<AiUsage?>());
             e.Property(x => x.Research).HasColumnType("jsonb").HasConversion(Json<VulnerabilityResearch?>(), JsonComparer<VulnerabilityResearch?>());
+            e.Ignore(x => x.NewCalendar);
+            e.Ignore(x => x.CalendarNotes);
             e.HasMany(x => x.Findings).WithOne().HasForeignKey(x => x.ReportId).OnDelete(DeleteBehavior.Cascade);
             e.Property(x => x.SearchVector).HasColumnType("tsvector").HasComputedColumnSql(
                 $"setweight(to_tsvector('{SearchConfig}'::regconfig, coalesce(title, '')), 'A') || setweight(to_tsvector('{SearchConfig}'::regconfig, coalesce(summary, '')), 'B')", stored: true);
@@ -173,6 +176,20 @@ public sealed class ZdrowieInfoDbContext(DbContextOptions<ZdrowieInfoDbContext> 
             e.Property(x => x.SearchVector).HasColumnType("tsvector").HasComputedColumnSql(
                 $"setweight(to_tsvector('{SearchConfig}'::regconfig, coalesce(headline, '')), 'A') || setweight(to_tsvector('{SearchConfig}'::regconfig, coalesce(body, '') || ' ' || coalesce(action, '')), 'B')", stored: true);
             e.HasIndex(x => x.SearchVector).HasMethod("GIN");
+        });
+
+        builder.Entity<Calendar.CalendarEvent>(e =>
+        {
+            e.ToTable("calendar_events");
+            e.HasIndex(x => x.Date);
+            e.HasIndex(x => x.SourceItemId);
+            e.Property(x => x.Title).HasMaxLength(300);
+            e.Property(x => x.Quote).HasMaxLength(2000);
+            e.Property(x => x.DismissedBy).HasMaxLength(256);
+            e.Property(x => x.Origin).HasConversion<string>().HasMaxLength(20);
+            // Właścicielem daty jest wpis; raport to pochodzenie (po usunięciu raportu data zostaje).
+            e.HasOne<SourceItem>().WithMany().HasForeignKey(x => x.SourceItemId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<Report>().WithMany().HasForeignKey(x => x.ReportId).OnDelete(DeleteBehavior.SetNull);
         });
 
         builder.Entity<FindingCitation>(e =>

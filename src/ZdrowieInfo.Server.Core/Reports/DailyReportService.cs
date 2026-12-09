@@ -23,6 +23,9 @@ public enum ReportRunOutcome
 }
 
 /// <param name="Notes">Uwagi dla administratora (np. źródła, których archiwum nie sięga tak daleko).</param>
+/// <param name="Notes">Pominięte daty (np. cytat spoza wpisu).</param>
+public sealed record CalendarRunResult(bool Ok, int Added, string Message, IReadOnlyList<string> Notes);
+
 public sealed record ReportRunResult(ReportRunOutcome Outcome, long? ReportId = null, string? Error = null, IReadOnlyList<string>? Notes = null);
 
 public enum ExternalReportOutcome { Created, Conflict, Invalid }
@@ -33,10 +36,11 @@ public sealed record ExternalReportResult(ExternalReportOutcome Outcome, long? R
 /// Jeden raport dziennie: „Brak zmian” bez wywołania API; z Claude, gdy są nowe wpisy (walidacja, jedna poprawka,
 /// potem „do weryfikacji”); awaryjny z listą wpisów, gdy analiza się nie uda.
 /// </summary>
-public sealed class DailyReportService(
+public sealed partial class DailyReportService(
     IDbContextFactory<ZdrowieInfoDbContext> dbFactory,
     IReportGenerator generator,
     IVulnerabilityResearcher researcher,
+    Calendar.ICalendarExtractor calendarExtractor,
     IOptions<ReportsOptions> reportsOptions,
     ReportSettings settings,
     TimeProvider time,
@@ -413,12 +417,12 @@ public sealed class DailyReportService(
             if (!validation.IsValid) return new ExternalReportResult(ExternalReportOutcome.Invalid, null, ReportStatus.NeedsReview, validation.Errors);
 
             var now = time.GetUtcNow();
-            var report = ToReport(document, validation, inputs);
+            var report = ToReport(document, validation, inputs, date);
             var unverified = validation.Citations.Count(c => !c.Verified);
             report.Date = date;
             report.Status = unverified > 0 ? ReportStatus.NeedsReview : ReportStatus.Ready;
             report.Producer = producer.Length > 100 ? producer[..100] : producer;
-            report.ValidationIssues = unverified > 0 ? [$"{unverified} cytatów spoza monitorowanych wpisów – niezweryfikowane."] : [];
+            report.ValidationIssues = unverified > 0 ? [$"{unverified} cytatów spoza monitorowanych wpisów – niezweryfikowane.", .. report.CalendarNotes] : [.. report.CalendarNotes];
             var previous = await db.Reports.AsNoTracking().Daily().Where(r => r.Date < date).OrderByDescending(r => r.Date).Select(r => (DateTimeOffset?)r.CreatedAt).FirstOrDefaultAsync(ct);
             report.SourcesState = await SourcesStateBuilder.BuildAsync(db, previous ?? now.AddDays(-1), ct);
             report.CreatedAt = now;
@@ -466,9 +470,9 @@ public sealed class DailyReportService(
         if (string.IsNullOrWhiteSpace(result.Document.Title) && result.Document.Findings.Count == 0 && result.Document.Ignored.Count == 0)
             throw new ReportGenerationException("odpowiedź modelu była pusta albo ucięta (dwukrotnie)", transient: false);
 
-        var report = ToReport(result.Document, validation, inputs);
+        var report = ToReport(result.Document, validation, inputs, request.PeriodStart ?? request.Date);
         report.Status = validation.IsValid ? ReportStatus.Ready : ReportStatus.NeedsReview;
-        report.ValidationIssues = [.. validation.Errors];
+        report.ValidationIssues = [.. validation.Errors, .. report.CalendarNotes];
         report.Producer = generator.Name;
         report.Model = result.Model;
         report.AiUsage = usage;
@@ -513,11 +517,15 @@ public sealed class DailyReportService(
     }
 
     /// <summary>Zamienia dokument na encje; cytaty dostają kopię tytułu, adresu i daty wpisu.</summary>
-    public static Report ToReport(ReportDocument document, ReportValidation validation, IReadOnlyList<ReportInputItem> inputs)
+    /// <param name="earliest">Pierwszy dzień raportu – najwcześniejsza data do kalendarza.</param>
+    public static Report ToReport(ReportDocument document, ReportValidation validation, IReadOnlyList<ReportInputItem> inputs, DateOnly earliest)
     {
+        var calendar = Calendar.CalendarValidator.Validate(document.Calendar, inputs, earliest);
         var report = new Report
         {
-            Title = document.Title.Trim(),
+            NewCalendar = [.. calendar.Events],
+            CalendarNotes = [.. calendar.Notes],
+            Title = CleanTitle(document.Title),
             Summary = document.Summary.Trim(),
             Producer = "",
             Body = document,
@@ -557,6 +565,69 @@ public sealed class DailyReportService(
     }
 
     /// <summary>
+    /// Ponowna analiza gotowego raportu (panel): daty z jego wpisów do kalendarza. Najnowsza analiza wpisu zastępuje jego daty;
+    /// błąd albo brak treści niczego nie zmienia. Koszt dopisywany do zużycia raportu.
+    /// </summary>
+    public async Task<CalendarRunResult> ExtractCalendarAsync(ReportKey key, CancellationToken ct = default)
+    {
+        await _lock.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var report = await db.Reports.WhereKey(key).SingleOrDefaultAsync(ct);
+            if (report is null) return new CalendarRunResult(false, 0, "Nie ma takiego raportu.", []);
+            if (report.InputItemIds.Count == 0) return new CalendarRunResult(false, 0, "Raport nie ma wpisów do analizy.", []);
+
+            var ids = report.InputItemIds;
+            var pending = await (from i in db.SourceItems.AsNoTracking()
+                                 join s in db.Sources on i.SourceId equals s.Id
+                                 where ids.Contains(i.Id)
+                                 select new PendingItem(i, i.Origin != null ? i.Origin + " (wpis własny)" : s.Name)).ToListAsync(ct);
+            var inputs = ReportComposer.BuildInputs(pending);
+            if (inputs.All(i => i.Content is null))
+                return new CalendarRunResult(false, 0, "Treść wpisów tego raportu nie jest już dostępna (wpisy starsze niż 12 miesięcy).", []);
+
+            Calendar.CalendarExtraction extraction;
+            try
+            {
+                extraction = await calendarExtractor.ExtractAsync(new Calendar.CalendarRequest(key.Start, inputs), ct);
+            }
+            catch (ReportGenerationException e)
+            {
+                logger.LogWarning("Raport {Key}: analiza dat nieudana ({Error}) – kalendarz bez zmian.", key, e.Message);
+                return new CalendarRunResult(false, 0, $"Analiza się nie udała ({e.Message}) – kalendarz bez zmian.", []);
+            }
+
+            var validation = Calendar.CalendarValidator.Validate(extraction.Calendar, inputs, key.Start);
+            var now = time.GetUtcNow();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var added = await Calendar.CalendarStore.ApplyAsync(db, validation.Events, report.Id, Calendar.CalendarOrigin.Extraction, now, ct);
+            if (extraction.Usage is { } usage)
+            {
+                report.AiUsage = report.AiUsage is null ? usage : Sum(report.AiUsage, usage);
+                report.UpdatedAt = now;
+                await db.SaveChangesAsync(ct);
+            }
+            await tx.CommitAsync(ct);
+            logger.LogInformation("Raport {Key}: {Added} dat do kalendarza z ponownej analizy.", key, added);
+            return new CalendarRunResult(true, added, added == 0 ? "Analiza nie znalazła nowych dat." : $"Dodano dat do kalendarza: {added}.", validation.Notes);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Tytuł z modelu bez dopisku o dniu czytania („(czytany 09.12.2026)”) – model dodawał go tylko czasem, a tytuły raportów
+    /// mają wyglądać jednakowo (dzień czytania wynika z daty raportu).
+    /// </summary>
+    public static string CleanTitle(string title) => ReadOnSuffix().Replace(title.Trim(), "").Trim();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\s*[(\[]\s*czytan[a-ząęóśł]*\b[^)\]]*[)\]]\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex ReadOnSuffix();
+
+    /// <summary>
     /// Zapis raportu i oznaczenie wpisów jako zaraportowanych – w jednej transakcji. Przy zastępowaniu stary raport jest
     /// usuwany (a jego wpisy zwolnione) dopiero tutaj, razem z zapisem nowego.
     /// </summary>
@@ -578,6 +649,7 @@ public sealed class DailyReportService(
         await db.SaveChangesAsync(ct);
         await db.SourceItems.Where(i => ids.Contains(i.Id))
             .ExecuteUpdateAsync(u => u.SetProperty(i => i.ReportId, report.Id).SetProperty(i => i.ReportedAt, now), ct);
+        await Calendar.CalendarStore.ApplyAsync(db, report.NewCalendar, report.Id, Calendar.CalendarOrigin.Report, now, ct);
         await tx.CommitAsync(ct);
     }
 

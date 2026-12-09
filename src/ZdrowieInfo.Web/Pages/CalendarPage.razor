@@ -1,0 +1,112 @@
+@page "/kalendarz"
+@using System.Globalization
+@using Microsoft.EntityFrameworkCore
+@using ZdrowieInfo.Server.Calendar
+@using ZdrowieInfo.Server.Common
+@using ZdrowieInfo.Server.Data
+@using ZdrowieInfo.Server.Reports
+@inject IDbContextFactory<ZdrowieInfoDbContext> DbFactory
+@inject WarsawClock Clock
+
+@* Kalendarz dla każdego zalogowanego: istotne daty z komunikatów, dopisywane przez analizę raportów. Widok listy dni (telefon). *@
+<PageTitle>Kalendarz – ZdrowieInfo</PageTitle>
+
+<h1>Kalendarz</h1>
+<p class="muted">Istotne daty z komunikatów – np. zmiana obowiązująca od 1 stycznia albo planowana przerwa. Dopisuje je analiza raportów;
+    każda data ma cytat z komunikatu, z którego wynika.</p>
+@if (Hidden == 1)
+{
+    <p class="notice">Ukryto datę. Kolejna analiza tego komunikatu jej nie przywróci.</p>
+}
+
+<section class="cal-section">
+    <h2>Najbliższe @UpcomingDays dni</h2>
+    @if (upcoming.Count == 0)
+    {
+        <p class="muted">Brak dat w najbliższych dniach.</p>
+    }
+    else
+    {
+        @Agenda(upcoming)
+    }
+</section>
+
+<section class="cal-section">
+    <nav class="cal-nav" aria-label="Miesiące">
+        <a href="@($"kalendarz?miesiac={month.AddMonths(-1):yyyy-MM}")" aria-label="Poprzedni miesiąc">←</a>
+        <h2>@Capitalize(Pl.DateTimeFormat.MonthNames[month.Month - 1]) @month.Year</h2>
+        <a href="@($"kalendarz?miesiac={month.AddMonths(1):yyyy-MM}")" aria-label="Następny miesiąc">→</a>
+    </nav>
+    @if (monthEvents.Count == 0)
+    {
+        <p class="muted">Brak dat w tym miesiącu.</p>
+    }
+    else
+    {
+        @Agenda(monthEvents)
+    }
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "miesiac")] private string? Month { get; set; }
+    [SupplyParameterFromQuery(Name = "ukryto")] private int? Hidden { get; set; }
+
+    private const int UpcomingDays = 14;
+    private static readonly CultureInfo Pl = CultureInfo.GetCultureInfo("pl-PL");
+
+    private DateOnly today, month;
+    private List<CalendarStore.Entry> upcoming = [], monthEvents = [];
+    private Dictionary<long, ReportKey> reports = [];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        today = Clock.Today;
+        month = Month is { Length: 7 } m && DateOnly.TryParseExact(m + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var first)
+            ? first
+            : new DateOnly(today.Year, today.Month, 1);
+        await using var db = await DbFactory.CreateDbContextAsync();
+        upcoming = await CalendarStore.BetweenAsync(db, today, today.AddDays(UpcomingDays));
+        monthEvents = await CalendarStore.BetweenAsync(db, month, month.AddMonths(1).AddDays(-1));
+        var ids = upcoming.Concat(monthEvents).Where(e => e.ReportId != null).Select(e => e.ReportId!.Value).Distinct().ToList();
+        reports = (await db.Reports.AsNoTracking().Where(r => ids.Contains(r.Id)).Select(r => new { r.Id, r.Kind, r.PeriodStart, r.Date }).ToListAsync())
+            .ToDictionary(r => r.Id, r => new ReportKey(r.Kind, r.PeriodStart, r.Date));
+    }
+
+    private RenderFragment Agenda(IReadOnlyList<CalendarStore.Entry> events) => @<div class="cal-agenda">
+        @foreach (var day in events.GroupBy(e => e.Date))
+        {
+            <div class="cal-day @(day.Key == today ? "today" : day.Key < today ? "past" : "")">
+                <div class="cal-date">
+                    <span class="cal-dow">@(day.Key == today ? "dziś" : day.Key.ToString("ddd", Pl))</span>
+                    <span class="cal-dm">@day.Key.ToString("d.MM", Pl)</span>
+                </div>
+                <ul class="cal-events">
+                    @foreach (var e in day)
+                    {
+                        <li>
+                            <strong>@e.Title</strong>
+                            <blockquote class="cal-quote">„@e.Quote”</blockquote>
+                            <span class="muted">
+                                @e.Source ·
+                                <a href="@e.ItemUrl" target="_blank" rel="noopener">komunikat</a>
+                                @if (e.ReportId is { } rid && reports.TryGetValue(rid, out var key))
+                                {
+                                    <span> · <a href="@($"raporty/{key.Slug}")">raport @key.Label</a></span>
+                                }
+                            </span>
+                            <AuthorizeView Policy="@ZdrowieInfo.Server.Accounts.AppRoles.AdminPolicy">
+                                <form method="post" action="@($"kalendarz/{e.Id}/ukryj")" data-enhance="false" class="inline cal-hide">
+                                    <AntiforgeryToken />
+                                    <input type="hidden" name="miesiac" value="@month.ToString("yyyy-MM")" />
+                                    <button type="submit" class="linklike" title="Ukryj tę datę (np. błędnie odczytaną)">Ukryj</button>
+                                </form>
+                            </AuthorizeView>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
+    </div>;
+
+    private static string Capitalize(string text) => text.Length == 0 ? text : char.ToUpper(text[0], Pl) + text[1..];
+}

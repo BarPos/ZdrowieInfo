@@ -59,7 +59,10 @@
                 @foreach (var job in Jobs.Jobs)
                 {
                     <tr>
-                        <td>@(job.Key.Kind == ReportKind.Daily ? "dzienny" : "okresowy") @job.Key.Label@(job.Replace ? " (zastąp)" : "")</td>
+                        <td>
+                            @if (job.Kind == ReportJobKind.Calendar) { <span>daty do kalendarza – raport @job.Key.Label</span> }
+                            else { <span>@(job.Key.Kind == ReportKind.Daily ? "dzienny" : "okresowy") @job.Key.Label@(job.Replace ? " (zastąp)" : "")</span> }
+                        </td>
                         <td>@job.RequestedBy, @Labels.Time(job.QueuedAt)</td>
                         <td>
                             @switch (job.State)
@@ -104,6 +107,9 @@
                     <MudStack Row="true" Spacing="0" Justify="Justify.FlexEnd" Style="white-space:nowrap">
                         <MudTooltip Text="Przygotuj ponownie (nowe wywołanie Claude)">
                             <MudIconButton Icon="@Icons.Material.Filled.Replay" Size="Size.Small" aria-label="Przygotuj ponownie" OnClick="() => Regenerate(context.Item)" />
+                        </MudTooltip>
+                        <MudTooltip Text="Daty do kalendarza (ponowna analiza wpisów raportu)">
+                            <MudIconButton Icon="@Icons.Material.Filled.EventNote" Size="Size.Small" aria-label="Daty do kalendarza" OnClick="() => ExtractCalendar(context.Item)" />
                         </MudTooltip>
                         <MudTooltip Text="Odśwież PDF (z zapisanej treści, bez Claude)">
                             @if (exporting.Contains(context.Item.Key))
@@ -224,6 +230,15 @@
         {
             exporting.Remove(row.Key);
         }
+    }
+
+    private async Task ExtractCalendar(Row row)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Wyciągnąć daty do kalendarza?",
+                $"Claude przeanalizuje wpisy raportu {row.Key.Label} i dopisze do kalendarza istotne daty (np. zmiana od 1 stycznia). To osobne wywołanie Claude – koszt doliczy się do raportu. Daty z tych wpisów dodane wcześniej zostaną zastąpione nowymi; daty ukryte w kalendarzu zostaną ukryte.",
+                yesText: "Wyciągnij daty", cancelText: "Anuluj") != true) return;
+        Jobs.EnqueueCalendar(row.Key, login);
+        Snackbar.Add($"Zlecono analizę dat raportu {row.Key.Label}.", Severity.Info);
     }
 
     private async Task Delete(Row row)

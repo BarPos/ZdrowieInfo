@@ -80,7 +80,13 @@ public class LatexExportTests(PostgresFixture postgres)
         hostile.Findings[0].Citations[0].Title = "Tytuł\nz nową linią";
         // Notatki z internetu też idą przez escape (treść stron i modelu), a adresy źródeł przez \href.
         hostile.Research = new VulnerabilityResearch($"Uwaga \\textbf{{x}} % ogólna.\nFortiOS (CVE-2026-1) {{x}}\n– Poprawka: 7.4.3 \\input{{/etc/passwd}} & 50% #1 _x_\n– Komunikat producenta: https://my.f5.com/manage/s/article/K000163926_bardzo_dlugi_adres_bez_spacji_ktory_musi_sie_zlamac?a=1&b=%20#x.", [new ResearchSource("Fortinet {PSIRT}", "https://www.fortiguard.com/psirt?a=1&b=%20#x")], 1);
-        var result = await compiler.CompileAsync(Renderer().Render(ReportView.Build(hostile, [])));
+        var view = ReportView.Build(hostile, []) with
+        {
+            // Kalendarz w PDF: tytuły z modelu i źródła idą przez escape jak reszta.
+            CalendarUpcoming = [new(1, hostile.Date.AddDays(1), "Przerwa 100% & #1 \\input{x}", "q", "NFZ_{test}", "t", "https://x", null)],
+            CalendarAdded = [new(2, hostile.Date.AddDays(40), "Zmiana od 1 stycznia ~ $5", "q", "CSIRT", "t", "https://x", hostile.Id)],
+        };
+        var result = await compiler.CompileAsync(Renderer().Render(view));
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(result.Pdf!, 0, 4));

@@ -33,6 +33,7 @@ public sealed partial class SampleReportGenerator : IReportGenerator
             Summary = $"Raport przygotowany bez Claude (tryb przykładowy): {request.Items.Count} wykrytych wpisów, bez oceny ważności.",
             Findings = findings,
             Ignored = [],
+            Calendar = Calendar.SampleCalendar.Find(request.Items),
         };
         return Task.FromResult(new GenerationResult(document, "sample", new AiUsage(0, 0, 0, 0, 0)));
     }

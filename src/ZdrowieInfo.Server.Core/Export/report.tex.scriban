@@ -110,6 +110,26 @@ Wpisy źródłowe: & {{ entries_count }} \\
 {{ end }}
 {{ end }}
 
+{{ if calendar_upcoming.size > 0 || calendar_added.size > 0 }}
+\section{Kalendarz}
+{{ if calendar_upcoming.size > 0 }}
+{\small\color{muted}Terminy na dzień czytania ({{ calendar_reading }}) i kolejne {{ calendar_days }} dni:}
+\begin{itemize}[leftmargin=1.2em,topsep=0.2em,itemsep=0.15em]
+{{ for e in calendar_upcoming }}
+\item \textbf{ {{- e.day | latex_line -}} } – {{ e.title | latex_line }} {\small\color{muted}({{ e.source | latex_line }})}
+{{ end }}
+\end{itemize}
+{{ end }}
+{{ if calendar_added.size > 0 }}
+{\small\color{muted}Daty dodane do kalendarza z tego raportu:}
+\begin{itemize}[leftmargin=1.2em,topsep=0.2em,itemsep=0.15em]
+{{ for e in calendar_added }}
+\item \textbf{ {{- e.day | latex_line -}} } – {{ e.title | latex_line }}
+{{ end }}
+\end{itemize}
+{{ end }}
+{{ end }}
+
 {{ if is_ai_error && entries.size > 0 }}
 \section{Wykryte wpisy (bez analizy)}
 \begin{enumerate}[leftmargin=1.6em]

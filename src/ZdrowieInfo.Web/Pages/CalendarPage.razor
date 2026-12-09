@@ -8,44 +8,87 @@
 @inject IDbContextFactory<ZdrowieInfoDbContext> DbFactory
 @inject WarsawClock Clock
 
-@* Kalendarz dla każdego zalogowanego: istotne daty z komunikatów, dopisywane przez analizę raportów. Widok listy dni (telefon). *@
+@* Linki do dni: pełny adres strony + #d-… (aplikacja ma <base href="/">, więc sam „#…” prowadziłby na stronę główną).
+   Kalendarz dla każdego zalogowanego. Komputer: siatka miesiąca + najbliższe dni obok, szczegóły pod siatką.
+   Telefon: siatka ukryta – najbliższe dni i lista dni miesiąca (pełna treść, ta sama funkcjonalność). *@
 <PageTitle>Kalendarz – ZdrowieInfo</PageTitle>
 
-<h1>Kalendarz</h1>
-<p class="muted">Istotne daty z komunikatów – np. zmiana obowiązująca od 1 stycznia albo planowana przerwa. Dopisuje je analiza raportów;
-    każda data ma cytat z komunikatu, z którego wynika.</p>
-@if (Hidden == 1)
-{
-    <p class="notice">Ukryto datę. Kolejna analiza tego komunikatu jej nie przywróci.</p>
-}
+<div class="cal-page">
+    <header class="cal-head">
+        <div>
+            <h1>Kalendarz</h1>
+            <p class="muted">Istotne daty z komunikatów – zmiana od 1 stycznia, termin sprawozdania, planowana przerwa. Dopisuje je analiza raportów; przy dacie jest cytat, z którego wynika.</p>
+        </div>
+        <AuthorizeView Policy="@ZdrowieInfo.Server.Accounts.AppRoles.AdminPolicy">
+            <a class="btn" href="panel/kalendarz" data-enhance-nav="false">Zarządzaj w panelu</a>
+        </AuthorizeView>
+    </header>
+    @if (Hidden == 1)
+    {
+        <p class="notice">Ukryto datę. Kolejna analiza tego komunikatu jej nie przywróci.</p>
+    }
 
-<section class="cal-section">
-    <h2>Najbliższe @UpcomingDays dni</h2>
-    @if (upcoming.Count == 0)
-    {
-        <p class="muted">Brak dat w najbliższych dniach.</p>
-    }
-    else
-    {
-        @Agenda(upcoming)
-    }
-</section>
+    <div class="cal-layout">
+        <section class="cal-main" aria-label="Miesiąc">
+            <nav class="cal-nav" aria-label="Miesiące">
+                <a class="cal-arrow" href="@MonthUrl(month.AddMonths(-1))" aria-label="Poprzedni miesiąc">‹</a>
+                <h2>@MonthName(month)</h2>
+                <a class="cal-arrow" href="@MonthUrl(month.AddMonths(1))" aria-label="Następny miesiąc">›</a>
+                @if (month != thisMonth)
+                {
+                    <a class="cal-today-link" href="kalendarz">Dziś</a>
+                }
+            </nav>
 
-<section class="cal-section">
-    <nav class="cal-nav" aria-label="Miesiące">
-        <a href="@($"kalendarz?miesiac={month.AddMonths(-1):yyyy-MM}")" aria-label="Poprzedni miesiąc">←</a>
-        <h2>@Capitalize(Pl.DateTimeFormat.MonthNames[month.Month - 1]) @month.Year</h2>
-        <a href="@($"kalendarz?miesiac={month.AddMonths(1):yyyy-MM}")" aria-label="Następny miesiąc">→</a>
-    </nav>
-    @if (monthEvents.Count == 0)
-    {
-        <p class="muted">Brak dat w tym miesiącu.</p>
-    }
-    else
-    {
-        @Agenda(monthEvents)
-    }
-</section>
+            <div class="cal-grid" role="grid" aria-label="@MonthName(month)">
+                @foreach (var name in WeekDays)
+                {
+                    <div class="cal-wd" role="columnheader">@name</div>
+                }
+                @foreach (var day in GridDays())
+                {
+                    var events = byDay.GetValueOrDefault(day) ?? [];
+                    <div class="cal-cell @(day.Month != month.Month ? "other" : "") @(day == today ? "today" : "") @(day < today ? "past" : "") @(day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday ? "weekend" : "")" role="gridcell">
+                        <span class="cal-num">@day.Day</span>
+                        @foreach (var e in events.Take(3))
+                        {
+                            <a class="cal-chip @(e.Origin == CalendarOrigin.Manual ? "manual" : "")" href="@($"{MonthUrl(month)}#d-{day:yyyy-MM-dd}")" title="@e.Title">@e.Title</a>
+                        }
+                        @if (events.Count > 3)
+                        {
+                            <a class="cal-more" href="@($"{MonthUrl(month)}#d-{day:yyyy-MM-dd}")">+@(events.Count - 3) więcej</a>
+                        }
+                    </div>
+                }
+            </div>
+
+            <h3 class="cal-details-head">@(monthEvents.Count == 0 ? "Brak dat w tym miesiącu." : $"Daty – {MonthName(month).ToLower(Pl)}")</h3>
+            @Agenda(monthEvents, anchors: true)
+        </section>
+
+        <aside class="cal-side" aria-label="Najbliższe dni">
+            <h2>Najbliższe @UpcomingDays dni</h2>
+            @if (upcoming.Count == 0)
+            {
+                <p class="muted">Brak dat w najbliższych dniach.</p>
+            }
+            else
+            {
+                <ol class="cal-upcoming">
+                    @foreach (var e in upcoming)
+                    {
+                        <li class="@(e.Date == today ? "today" : "")">
+                            <a href="@($"{MonthUrl(new DateOnly(e.Date.Year, e.Date.Month, 1))}#d-{e.Date:yyyy-MM-dd}")">
+                                <span class="cal-up-date">@DayLabel(e.Date)</span>
+                                <span class="cal-up-title">@e.Title</span>
+                            </a>
+                        </li>
+                    }
+                </ol>
+            }
+        </aside>
+    </div>
+</div>
 
 @code {
     [SupplyParameterFromQuery(Name = "miesiac")] private string? Month { get; set; }
@@ -53,31 +96,51 @@
 
     private const int UpcomingDays = 14;
     private static readonly CultureInfo Pl = CultureInfo.GetCultureInfo("pl-PL");
+    private static readonly string[] WeekDays = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."];
 
-    private DateOnly today, month;
+    private DateOnly today, month, thisMonth;
     private List<CalendarStore.Entry> upcoming = [], monthEvents = [];
+    private Dictionary<DateOnly, List<CalendarStore.Entry>> byDay = [];
     private Dictionary<long, ReportKey> reports = [];
 
     protected override async Task OnParametersSetAsync()
     {
         today = Clock.Today;
+        thisMonth = new DateOnly(today.Year, today.Month, 1);
         month = Month is { Length: 7 } m && DateOnly.TryParseExact(m + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var first)
             ? first
-            : new DateOnly(today.Year, today.Month, 1);
+            : thisMonth;
         await using var db = await DbFactory.CreateDbContextAsync();
         upcoming = await CalendarStore.BetweenAsync(db, today, today.AddDays(UpcomingDays));
         monthEvents = await CalendarStore.BetweenAsync(db, month, month.AddMonths(1).AddDays(-1));
+        byDay = monthEvents.GroupBy(e => e.Date).ToDictionary(g => g.Key, g => g.ToList());
         var ids = upcoming.Concat(monthEvents).Where(e => e.ReportId != null).Select(e => e.ReportId!.Value).Distinct().ToList();
         reports = (await db.Reports.AsNoTracking().Where(r => ids.Contains(r.Id)).Select(r => new { r.Id, r.Kind, r.PeriodStart, r.Date }).ToListAsync())
             .ToDictionary(r => r.Id, r => new ReportKey(r.Kind, r.PeriodStart, r.Date));
     }
 
-    private RenderFragment Agenda(IReadOnlyList<CalendarStore.Entry> events) => @<div class="cal-agenda">
+    /// <summary>Pełne tygodnie (pon.–niedz.) obejmujące miesiąc.</summary>
+    private IEnumerable<DateOnly> GridDays()
+    {
+        var start = month.AddDays(-(((int)month.DayOfWeek + 6) % 7));
+        var last = month.AddMonths(1).AddDays(-1);
+        var end = last.AddDays(6 - (((int)last.DayOfWeek + 6) % 7));
+        for (var d = start; d <= end; d = d.AddDays(1)) yield return d;
+    }
+
+    private static string MonthUrl(DateOnly m) => $"kalendarz?miesiac={m:yyyy-MM}";
+
+    private static string MonthName(DateOnly m) => char.ToUpper(Pl.DateTimeFormat.MonthNames[m.Month - 1][0], Pl) + Pl.DateTimeFormat.MonthNames[m.Month - 1][1..] + " " + m.Year;
+
+    private string DayLabel(DateOnly d) =>
+        d == today ? "dziś" : d == today.AddDays(1) ? "jutro" : d.ToString("ddd d.MM", Pl);
+
+    private RenderFragment Agenda(IReadOnlyList<CalendarStore.Entry> events, bool anchors) => @<div class="cal-agenda">
         @foreach (var day in events.GroupBy(e => e.Date))
         {
-            <div class="cal-day @(day.Key == today ? "today" : day.Key < today ? "past" : "")">
+            <div class="cal-day @(day.Key == today ? "today" : day.Key < today ? "past" : "")" id="@(anchors ? $"d-{day.Key:yyyy-MM-dd}" : null)">
                 <div class="cal-date">
-                    <span class="cal-dow">@(day.Key == today ? "dziś" : day.Key.ToString("ddd", Pl))</span>
+                    <span class="cal-dow">@(day.Key == today ? "dziś" : day.Key.ToString("dddd", Pl))</span>
                     <span class="cal-dm">@day.Key.ToString("d.MM", Pl)</span>
                 </div>
                 <ul class="cal-events">
@@ -85,14 +148,12 @@
                     {
                         <li>
                             <strong>@e.Title</strong>
-                            <blockquote class="cal-quote">„@e.Quote”</blockquote>
-                            <span class="muted">
-                                @e.Source ·
-                                <a href="@e.ItemUrl" target="_blank" rel="noopener">komunikat</a>
-                                @if (e.ReportId is { } rid && reports.TryGetValue(rid, out var key))
-                                {
-                                    <span> · <a href="@($"raporty/{key.Slug}")">raport @key.Label</a></span>
-                                }
+                            @if (!string.IsNullOrEmpty(e.Quote)) { <blockquote class="cal-quote">„@e.Quote”</blockquote> }
+                            @if (!string.IsNullOrEmpty(e.Note)) { <p class="cal-note">@e.Note</p> }
+                            <span class="cal-meta">
+                                @e.Source
+                                @if (e.ItemUrl is { } url) { <span> · <a href="@url" target="_blank" rel="noopener">komunikat</a></span> }
+                                @if (e.ReportId is { } rid && reports.TryGetValue(rid, out var key)) { <span> · <a href="@($"raporty/{key.Slug}")">raport @key.Label</a></span> }
                             </span>
                             <AuthorizeView Policy="@ZdrowieInfo.Server.Accounts.AppRoles.AdminPolicy">
                                 <form method="post" action="@($"kalendarz/{e.Id}/ukryj")" data-enhance="false" class="inline cal-hide">
@@ -107,6 +168,4 @@
             </div>
         }
     </div>;
-
-    private static string Capitalize(string text) => text.Length == 0 ? text : char.ToUpper(text[0], Pl) + text[1..];
 }

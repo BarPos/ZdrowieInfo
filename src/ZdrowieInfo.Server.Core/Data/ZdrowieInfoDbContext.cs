@@ -186,6 +186,9 @@ public sealed class ZdrowieInfoDbContext(DbContextOptions<ZdrowieInfoDbContext> 
             e.Property(x => x.Title).HasMaxLength(300);
             e.Property(x => x.Quote).HasMaxLength(2000);
             e.Property(x => x.DismissedBy).HasMaxLength(256);
+            e.Property(x => x.Note).HasMaxLength(1000);
+            e.Property(x => x.CreatedBy).HasMaxLength(256);
+            e.Property(x => x.UpdatedBy).HasMaxLength(256);
             e.Property(x => x.Origin).HasConversion<string>().HasMaxLength(20);
             // Właścicielem daty jest wpis; raport to pochodzenie (po usunięciu raportu data zostaje).
             e.HasOne<SourceItem>().WithMany().HasForeignKey(x => x.SourceItemId).OnDelete(DeleteBehavior.Cascade);

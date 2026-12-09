@@ -160,6 +160,52 @@ public class CalendarTests(PostgresFixture postgres)
     }
 
     [Fact]
+    public async Task Admin_adds_edits_hides_restores_and_deletes_dates_and_edited_ones_survive_reanalysis()
+    {
+        var (app, generator, extractor) = await StartAsync(postgres);
+        await using var _ = app;
+        var admin = app.Services.GetRequiredService<CalendarAdminService>();
+        await app.AddItemAsync("nfz-walidacje", "Nowy format XML CZPR", "https://www.nfz.gov.pl/xml,1.html", XmlText, Day);
+        generator.Replies.Enqueue(r => ScriptedGenerator.Result(Document(r.Items[0].Id,
+            Event(r.Items[0].Id, "2027-01-01", "Nowy format XML CZPR obowiązkowy", "Nowy format komunikatu XML CZPR obowiązuje od 1 stycznia 2027 r."))));
+        var service = app.Services.GetRequiredService<DailyReportService>();
+        await service.GenerateAsync(Day);
+        var fromAnalysis = Assert.Single(await EventsAsync(app));
+
+        // Ręczna data (bez komunikatu) – widoczna w raporcie na dzień czytania i w kalendarzu.
+        Assert.False((await admin.AddAsync(new CalendarInput(Day.AddDays(1), " ", null), "admin")).Ok);
+        var manual = await admin.AddAsync(new CalendarInput(Day.AddDays(1), "Szkolenie z nowego formatu XML", "Sala 2, godz. 10"), "admin");
+        Assert.True(manual.Ok);
+        var reader = await app.SignedInBrowserAsync(ZdrowieInfo.Server.Data.UserRole.User, "czytelnik");
+        var report = await (await reader.GetAsync("/raporty/2026-11-18")).Content.ReadAsStringAsync();
+        Assert.Contains("dziś, 19.11", report);
+        Assert.Contains("Szkolenie z nowego formatu XML", report);
+        var calendar = await (await reader.GetAsync("/kalendarz?miesiac=2026-11")).Content.ReadAsStringAsync();
+        Assert.Contains("Sala 2, godz. 10", calendar);
+        Assert.Contains("dodane ręcznie", calendar);
+
+        // Poprawiona data z analizy staje się ręczna – ponowna analiza jej nie zmienia ani nie dubluje.
+        Assert.True((await admin.UpdateAsync(fromAnalysis.Id, new CalendarInput(new DateOnly(2027, 1, 4), "XML CZPR – nowy format od 4.01", null), "admin")).Ok);
+        extractor.Reply = r => new CalendarExtraction([Event(r.Items[0].Id, "2027-01-04", "Inny opis", "Nowy format komunikatu XML CZPR obowiązuje od 1 stycznia 2027 r.")], null);
+        await service.ExtractCalendarAsync(ReportKey.Daily(Day));
+        var edited = (await EventsAsync(app)).Where(e => e.SourceItemId != null).ToList();
+        Assert.Equal(("XML CZPR – nowy format od 4.01", CalendarOrigin.Manual), (Assert.Single(edited).Title, edited[0].Origin));
+
+        // Ukrycie, przywrócenie, usunięcie.
+        Assert.True((await admin.SetHiddenAsync(manual.Id!.Value, true, "admin")).Ok);
+        Assert.DoesNotContain("Szkolenie z nowego formatu XML", await (await reader.GetAsync("/kalendarz?miesiac=2026-11")).Content.ReadAsStringAsync());
+        Assert.False((await admin.SetHiddenAsync(manual.Id.Value, true, "admin")).Ok);
+        Assert.True((await admin.SetHiddenAsync(manual.Id.Value, false, "admin")).Ok);
+        Assert.Contains("Szkolenie z nowego formatu XML", await (await reader.GetAsync("/kalendarz?miesiac=2026-11")).Content.ReadAsStringAsync());
+        Assert.True((await admin.DeleteAsync(manual.Id.Value)).Ok);
+        Assert.False((await admin.DeleteAsync(manual.Id.Value)).Ok);
+        Assert.Single(await EventsAsync(app));
+
+        // Panel kalendarza tylko dla administratora.
+        Assert.Contains("/Account/AccessDenied", (await reader.GetAsync("/panel/kalendarz")).RedirectPath());
+    }
+
+    [Fact]
     public void Older_report_bodies_without_calendar_load_and_titles_lose_the_reading_day()
     {
         var body = ReportJson.Parse("""{"title":"Raport","summary":"S.","findings":[],"ignored":[]}""");

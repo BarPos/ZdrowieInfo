@@ -23,6 +23,7 @@ public static class ReportsServiceCollectionExtensions
             string.Equals(sp.GetRequiredService<IOptions<ReportsOptions>>().Value.Generator, "Sample", StringComparison.OrdinalIgnoreCase)
                 ? new NoVulnerabilityResearcher()
                 : sp.GetRequiredService<ClaudeVulnerabilityResearcher>());
+        services.AddSingleton<Calendar.CalendarAdminService>();
         services.AddSingleton<Calendar.ClaudeCalendarExtractor>();
         services.AddSingleton<Calendar.ICalendarExtractor>(sp =>
             string.Equals(sp.GetRequiredService<IOptions<ReportsOptions>>().Value.Generator, "Sample", StringComparison.OrdinalIgnoreCase)

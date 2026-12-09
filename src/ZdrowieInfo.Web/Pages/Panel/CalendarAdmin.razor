@@ -1,0 +1,237 @@
+@page "/panel/kalendarz"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using ZdrowieInfo.Server.Calendar
+@using ZdrowieInfo.Server.Common
+@using ZdrowieInfo.Server.Data
+@using ZdrowieInfo.Server.Reports
+@inject IDbContextFactory<ZdrowieInfoDbContext> DbFactory
+@inject CalendarAdminService Calendar
+@inject WarsawClock Clock
+@inject AuthenticationStateProvider AuthState
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+
+<PageTitle>Kalendarz – panel – ZdrowieInfo</PageTitle>
+
+<AdminShell>
+    <MudText Typo="Typo.h4" Class="mb-2">Kalendarz</MudText>
+    <MudText Typo="Typo.body2" Class="mb-4">
+        Daty widoczne dla wszystkich w zakładce <MudLink Href="kalendarz">Kalendarz</MudLink> i w raportach (terminy na dzień czytania).
+        Większość dopisuje analiza raportów. Data dodana albo poprawiona tutaj jest „ręczna” – kolejna analiza jej nie zmieni.
+        Ukryta data z analizy nie wraca; usunięta – może wrócić przy kolejnej analizie tego samego komunikatu.
+    </MudText>
+
+    <MudPaper Class="pa-4 mb-4" Elevation="1">
+        <MudText Typo="Typo.h6" Class="mb-2">@(editing is null ? "Dodaj datę" : "Popraw datę")</MudText>
+        @if (editing is { Origin: not CalendarOrigin.Manual } e)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">Data z analizy (@e.Source). Po zapisaniu stanie się ręczna – analiza jej nie nadpisze.</MudAlert>
+        }
+        @if (!string.IsNullOrEmpty(editing?.Quote))
+        {
+            <MudText Typo="Typo.body2" Class="mb-2"><i>„@editing.Quote”</i></MudText>
+        }
+        <MudGrid Spacing="2">
+            <MudItem xs="12" sm="3">
+                <MudDatePicker Label="Data" @bind-Date="date" DateFormat="dd.MM.yyyy" />
+            </MudItem>
+            <MudItem xs="12" sm="9">
+                <MudTextField T="string" @bind-Value="title" Label="Co się dzieje tego dnia" MaxLength="300" />
+            </MudItem>
+            <MudItem xs="12">
+                <MudTextField T="string" @bind-Value="note" Label="Notatka (opcjonalnie)" Lines="2" MaxLength="1000" />
+            </MudItem>
+        </MudGrid>
+        <MudStack Row="true" Spacing="2" Class="mt-3">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="saving" OnClick="Save">@(editing is null ? "Dodaj" : "Zapisz zmiany")</MudButton>
+            @if (editing is not null)
+            {
+                <MudButton Variant="Variant.Text" Disabled="saving" OnClick="CancelEdit">Anuluj</MudButton>
+            }
+        </MudStack>
+    </MudPaper>
+
+    <MudStack Row="true" Spacing="3" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Class="mb-2">
+        <MudTextField T="string" Value="search" ValueChanged="SearchChanged" Label="Szukaj w opisie" DebounceInterval="300"
+                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Clearable="true" Style="min-width:220px" />
+        <div style="width:160px"><MudDatePicker Label="Od" Date="from" DateChanged="FromChanged" DateFormat="dd.MM.yyyy" Clearable="true" /></div>
+        <div style="width:160px"><MudDatePicker Label="Do" Date="to" DateChanged="ToChanged" DateFormat="dd.MM.yyyy" Clearable="true" /></div>
+        <MudSelect T="OriginFilter" Value="origin" ValueChanged="OriginChanged" Label="Pochodzenie" Style="min-width:170px" Dense="true">
+            <MudSelectItem T="OriginFilter" Value="OriginFilter.All">wszystkie</MudSelectItem>
+            <MudSelectItem T="OriginFilter" Value="OriginFilter.Analysis">z analizy</MudSelectItem>
+            <MudSelectItem T="OriginFilter" Value="OriginFilter.Manual">ręczne i poprawione</MudSelectItem>
+        </MudSelect>
+        <MudSwitch T="bool" Value="showHidden" ValueChanged="HiddenChanged" Color="Color.Primary" Label="Pokaż ukryte" />
+    </MudStack>
+
+    <MudDataGrid @ref="grid" T="CalendarStore.Entry" ServerData="LoadServerData" Dense="true" Hover="true" SortMode="SortMode.None" Filterable="false" ShowColumnOptions="false">
+        <NoRecordsContent><MudText>Brak dat spełniających warunki.</MudText></NoRecordsContent>
+        <Columns>
+            <TemplateColumn Title="Data">
+                <CellTemplate><span style="white-space:nowrap">@context.Item.Date.ToString("ddd d.MM.yyyy", Pl)</span></CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Opis">
+                <CellTemplate>
+                    <span class="@(context.Item.Dismissed ? "muted" : "")">@context.Item.Title</span>
+                    @if (!string.IsNullOrEmpty(context.Item.Note)) { <br /><span class="muted">@context.Item.Note</span> }
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Źródło">
+                <CellTemplate>
+                    @if (context.Item.ItemUrl is { } url) { <MudLink Href="@url" Target="_blank">@context.Item.Source</MudLink> }
+                    else { <span>@context.Item.Source</span> }
+                    @if (context.Item.ReportId is { } rid && reports.TryGetValue(rid, out var key))
+                    {
+                        <br /><MudLink Href="@($"raporty/{key.Slug}")">raport @key.Label</MudLink>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Stan">
+                <CellTemplate>
+                    @if (context.Item.Dismissed) { <MudChip T="string" Size="Size.Small">ukryta</MudChip> }
+                    else if (context.Item.Origin == CalendarOrigin.Manual) { <MudChip T="string" Size="Size.Small" Color="Color.Info">ręczna</MudChip> }
+                    else { <MudChip T="string" Size="Size.Small" Color="Color.Success">z analizy</MudChip> }
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn>
+                <CellTemplate>
+                    <MudStack Row="true" Spacing="0" Justify="Justify.FlexEnd" Style="white-space:nowrap">
+                        <MudTooltip Text="Popraw">
+                            <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="Popraw" OnClick="() => Edit(context.Item)" />
+                        </MudTooltip>
+                        @if (context.Item.Dismissed)
+                        {
+                            <MudTooltip Text="Przywróć">
+                                <MudIconButton Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" aria-label="Przywróć" OnClick="() => SetHidden(context.Item, false)" />
+                            </MudTooltip>
+                        }
+                        else
+                        {
+                            <MudTooltip Text="Ukryj (analiza jej nie przywróci)">
+                                <MudIconButton Icon="@Icons.Material.Filled.VisibilityOff" Size="Size.Small" aria-label="Ukryj" OnClick="() => SetHidden(context.Item, true)" />
+                            </MudTooltip>
+                        }
+                        <MudTooltip Text="Usuń na stałe">
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" aria-label="Usuń" OnClick="() => Delete(context.Item)" />
+                        </MudTooltip>
+                    </MudStack>
+                </CellTemplate>
+            </TemplateColumn>
+        </Columns>
+        <PagerContent>
+            <MudDataGridPager T="CalendarStore.Entry" PageSizeOptions="[25, 50, 100]" RowsPerPageString="Wierszy na stronę:" />
+        </PagerContent>
+    </MudDataGrid>
+</AdminShell>
+
+@code {
+    private enum OriginFilter { All, Analysis, Manual }
+
+    private static readonly System.Globalization.CultureInfo Pl = System.Globalization.CultureInfo.GetCultureInfo("pl-PL");
+
+    private MudDataGrid<CalendarStore.Entry>? grid;
+    private Dictionary<long, ReportKey> reports = [];
+    private CalendarStore.Entry? editing;
+    private DateTime? date, from, to;
+    private string title = "", login = "";
+    private string? note, search;
+    private OriginFilter origin = OriginFilter.All;
+    private bool showHidden, saving;
+
+    protected override async Task OnInitializedAsync()
+    {
+        login = (await AuthState.GetAuthenticationStateAsync()).User.Identity?.Name ?? "";
+        from = Clock.Today.AddDays(-30).ToDateTime(TimeOnly.MinValue);
+        date = Clock.Today.ToDateTime(TimeOnly.MinValue);
+    }
+
+    private async Task<GridData<CalendarStore.Entry>> LoadServerData(GridState<CalendarStore.Entry> state, CancellationToken ct)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync(ct);
+        var query = CalendarStore.Query(db);
+        if (!showHidden) query = query.Where(x => !x.e.Dismissed);
+        if (from is { } f) { var d = DateOnly.FromDateTime(f); query = query.Where(x => x.e.Date >= d); }
+        if (to is { } t) { var d = DateOnly.FromDateTime(t); query = query.Where(x => x.e.Date <= d); }
+        if (origin == OriginFilter.Manual) query = query.Where(x => x.e.Origin == CalendarOrigin.Manual);
+        if (origin == OriginFilter.Analysis) query = query.Where(x => x.e.Origin != CalendarOrigin.Manual);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var pattern = "%" + search.Trim().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+            query = query.Where(x => EF.Functions.ILike(x.e.Title, pattern) || (x.e.Note != null && EF.Functions.ILike(x.e.Note, pattern)));
+        }
+        var total = await query.CountAsync(ct);
+        var items = await CalendarStore.Project(query).Skip(state.Page * state.PageSize).Take(state.PageSize).ToListAsync(ct);
+        var ids = items.Where(i => i.ReportId != null).Select(i => i.ReportId!.Value).Distinct().ToList();
+        reports = (await db.Reports.AsNoTracking().Where(r => ids.Contains(r.Id)).Select(r => new { r.Id, r.Kind, r.PeriodStart, r.Date }).ToListAsync(ct))
+            .ToDictionary(r => r.Id, r => new ReportKey(r.Kind, r.PeriodStart, r.Date));
+        return new GridData<CalendarStore.Entry> { TotalItems = total, Items = items };
+    }
+
+    private async Task Reload()
+    {
+        if (grid is null) return;
+        grid.NavigateTo(Page.First);
+        await grid.ReloadServerData();
+    }
+
+    private Task SearchChanged(string? value) { search = value; return Reload(); }
+    private Task FromChanged(DateTime? value) { from = value; return Reload(); }
+    private Task ToChanged(DateTime? value) { to = value; return Reload(); }
+    private Task OriginChanged(OriginFilter value) { origin = value; return Reload(); }
+    private Task HiddenChanged(bool value) { showHidden = value; return Reload(); }
+
+    private async Task Save()
+    {
+        if (date is null) { Snackbar.Add("Wybierz datę.", Severity.Warning); return; }
+        saving = true;
+        try
+        {
+            var input = new CalendarInput(DateOnly.FromDateTime(date.Value), title, note);
+            var result = editing is { } e ? await Calendar.UpdateAsync(e.Id, input, login) : await Calendar.AddAsync(input, login);
+            if (!result.Ok) { Snackbar.Add(result.Error ?? "Nie udało się zapisać.", Severity.Error); return; }
+            Snackbar.Add(editing is null ? "Dodano datę do kalendarza." : "Zapisano zmiany.", Severity.Success);
+            CancelEdit();
+            if (grid is not null) await grid.ReloadServerData();
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private void Edit(CalendarStore.Entry e)
+    {
+        editing = e;
+        date = e.Date.ToDateTime(TimeOnly.MinValue);
+        title = e.Title;
+        note = e.Note;
+    }
+
+    private void CancelEdit()
+    {
+        editing = null;
+        title = "";
+        note = null;
+        date = Clock.Today.ToDateTime(TimeOnly.MinValue);
+    }
+
+    private async Task SetHidden(CalendarStore.Entry e, bool hidden)
+    {
+        var result = await Calendar.SetHiddenAsync(e.Id, hidden, login);
+        Snackbar.Add(result.Ok ? (hidden ? "Ukryto datę." : "Przywrócono datę.") : result.Error ?? "Nie udało się.", result.Ok ? Severity.Success : Severity.Error);
+        if (grid is not null) await grid.ReloadServerData();
+    }
+
+    private async Task Delete(CalendarStore.Entry e)
+    {
+        var text = e.Origin == CalendarOrigin.Manual
+            ? $"Data „{e.Title}” ({e.Date:dd.MM.yyyy}) zostanie usunięta. Tego nie da się cofnąć."
+            : $"Data „{e.Title}” ({e.Date:dd.MM.yyyy}) zostanie usunięta, ale kolejna analiza tego komunikatu może ją dodać ponownie. Żeby nie wróciła, ukryj ją zamiast usuwać.";
+        if (await Dialogs.ShowMessageBoxAsync("Usunąć datę?", text, yesText: "Usuń", cancelText: "Anuluj") != true) return;
+        var result = await Calendar.DeleteAsync(e.Id);
+        Snackbar.Add(result.Ok ? "Usunięto datę." : result.Error ?? "Nie udało się usunąć.", result.Ok ? Severity.Success : Severity.Error);
+        if (editing?.Id == e.Id) CancelEdit();
+        if (grid is not null) await grid.ReloadServerData();
+    }
+}

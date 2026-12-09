@@ -6,6 +6,8 @@ public enum CalendarOrigin
     Report = 0,
     /// <summary>Z ponownej analizy gotowego raportu (panel).</summary>
     Extraction = 1,
+    /// <summary>Dodana albo poprawiona przez administratora – analiza jej nie zastępuje.</summary>
+    Manual = 2,
 }
 
 /// <summary>
@@ -19,10 +21,14 @@ public sealed class CalendarEvent
     public DateOnly Date { get; set; }
     public required string Title { get; set; }
 
-    /// <summary>Dosłowny fragment wpisu, z którego wynika data (sprawdzany jak cytaty raportu).</summary>
+    /// <summary>Dosłowny fragment wpisu, z którego wynika data (sprawdzany jak cytaty raportu). Pusty przy dacie dodanej ręcznie.</summary>
     public required string Quote { get; set; }
 
-    public long SourceItemId { get; set; }
+    /// <summary>Notatka administratora (np. przy dacie dodanej ręcznie).</summary>
+    public string? Note { get; set; }
+
+    /// <summary>Wpis źródłowy; null – data dodana ręcznie w panelu.</summary>
+    public long? SourceItemId { get; set; }
 
     /// <summary>Raport, którego analiza dodała datę (null po usunięciu raportu – data zostaje).</summary>
     public long? ReportId { get; set; }
@@ -35,6 +41,9 @@ public sealed class CalendarEvent
     public DateTimeOffset? DismissedAt { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
+    public string? CreatedBy { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
+    public string? UpdatedBy { get; set; }
 }
 
 /// <summary>Data sprawdzona, gotowa do zapisu (z której wpis – <see cref="SourceItemId"/>).</summary>

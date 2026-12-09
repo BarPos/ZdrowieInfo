@@ -281,6 +281,11 @@ namespace ZdrowieInfo.Server.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("created_by");
+
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date")
                         .HasColumnName("date");
@@ -298,6 +303,11 @@ namespace ZdrowieInfo.Server.Data.Migrations
                         .HasColumnType("character varying(256)")
                         .HasColumnName("dismissed_by");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("note");
+
                     b.Property<string>("Origin")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -314,7 +324,7 @@ namespace ZdrowieInfo.Server.Data.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("report_id");
 
-                    b.Property<long>("SourceItemId")
+                    b.Property<long?>("SourceItemId")
                         .HasColumnType("bigint")
                         .HasColumnName("source_item_id");
 
@@ -323,6 +333,15 @@ namespace ZdrowieInfo.Server.Data.Migrations
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)")
                         .HasColumnName("title");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("updated_by");
 
                     b.HasKey("Id")
                         .HasName("pk_calendar_events");
@@ -1419,7 +1438,6 @@ namespace ZdrowieInfo.Server.Data.Migrations
                         .WithMany()
                         .HasForeignKey("SourceItemId")
                         .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
                         .HasConstraintName("fk_calendar_events_source_items_source_item_id");
                 });
 
